@@ -1,0 +1,13 @@
+[package]
+name = "dccgarch-cli"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/deluair/dccgarch-rs"
+
+[dependencies]
+dccgarch-core = { path = "../dccgarch-core" }
+
+[[bin]]
+name = "dccgarch"
+path = "src/main.rs"
