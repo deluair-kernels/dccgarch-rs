@@ -211,7 +211,7 @@ impl Problem {
             return f64::INFINITY;
         }
         let value = if self.pairs.is_empty() {
-            self.full(p)
+            self.full(p, None)
         } else {
             let d = Density::new(self.cfg.law, 2);
             let total = self.pair_sum(&self.pairs, p, &d);
@@ -226,17 +226,27 @@ impl Problem {
     // Fixed split order keeps the objective independent of thread scheduling.
     fn pair_sum(&self, pairs: &[(usize, usize)], p: Params, d: &Density) -> f64 {
         if pairs.len() <= 16 {
-            return pairs.iter().map(|&(i, j)| self.pair(i, j, p, d)).sum();
+            return pairs
+                .iter()
+                .map(|&(i, j)| self.pair(i, j, p, d, None))
+                .sum();
         }
         let (x, y) = pairs.split_at(pairs.len() / 2);
         let (a, b) = rayon::join(|| self.pair_sum(x, p, d), || self.pair_sum(y, p, d));
         a + b
     }
-    fn pair(&self, i: usize, j: usize, p: Params, d: &Density) -> f64 {
+    fn pair(
+        &self,
+        i: usize,
+        j: usize,
+        p: Params,
+        d: &Density,
+        mut daily: Option<&mut [f64]>,
+    ) -> f64 {
         let x = self.z.column(i);
         let y = self.z.column(j);
         let rho = self.s[(i, j)];
-        if p.g == 0. && self.cfg.law == Law::Gaussian {
+        if daily.is_none() && p.g == 0. && self.cfg.law == Law::Gaussian {
             return pair_nll(x.as_slice(), y.as_slice(), rho, p.a, p.b)
                 + x.len() as f64 * (2. * std::f64::consts::PI).ln();
         }
@@ -247,10 +257,14 @@ impl Problem {
             c * rho - p.g * self.neg[(i, j)],
         );
         let (mut xx, mut yy, mut xy, mut sum) = (1.0_f64, 1.0_f64, rho, 0.);
-        for (&v, &w) in x.iter().zip(y.iter()) {
+        for (t, (&v, &w)) in x.iter().zip(y.iter()).enumerate() {
             let r = xy / (xx * yy).sqrt();
             let det = 1. - r * r;
-            sum += d.nll(det.ln(), (v * v + w * w - 2. * r * v * w) / det);
+            let value = d.nll(det.ln(), (v * v + w * w - 2. * r * v * w) / det);
+            if let Some(ref mut out) = daily {
+                out[t] += value
+            }
+            sum += value;
             let (u, h) = (v.min(0.), w.min(0.));
             xx = cx + p.a * v * v + p.b * xx + p.g * u * u;
             yy = cy + p.a * w * w + p.b * yy + p.g * h * h;
@@ -261,7 +275,7 @@ impl Problem {
     fn intercept(&self, p: Params) -> DMatrix<f64> {
         &self.s * (1. - p.a - p.b) - &self.neg * p.g
     }
-    fn full(&self, p: Params) -> f64 {
+    fn full(&self, p: Params, mut daily: Option<&mut [f64]>) -> f64 {
         let n = self.s.nrows();
         let density = Density::new(self.cfg.law, n);
         let mut q = self.s.clone();
@@ -269,7 +283,7 @@ impl Problem {
         let mut l = DMatrix::zeros(n, n);
         let mut y = vec![0.; n];
         let mut sum = 0.;
-        for row in self.z.row_iter() {
+        for (t, row) in self.z.row_iter().enumerate() {
             // Solve L y = diag(Q)^0.5 z directly, avoiding the construction of R.
             let mut ld = 0.;
             let mut norm = 0.;
@@ -301,7 +315,11 @@ impl Problem {
                 y[j] /= l[(j, j)];
                 norm += y[j] * y[j];
             }
-            sum += density.nll(ld, norm);
+            let value = density.nll(ld, norm);
+            if let Some(ref mut out) = daily {
+                out[t] = value
+            }
+            sum += value;
         }
         sum
     }
@@ -448,6 +466,93 @@ pub(crate) fn normalize(q: &DMatrix<f64>) -> DMatrix<f64> {
 }
 
 impl Fit {
+    /// Conditional stage-two sandwich covariance in (a,b[,g]) order.
+    /// Margins, empirical transforms and targets are held fixed. Bartlett
+    /// lag zero gives the date-clustered outer product of scores.
+    pub fn parameter_covariance(&self, lags: usize) -> Result<DMatrix<f64>, String> {
+        if !self.converged {
+            return Err("fit has not converged".into());
+        }
+        if lags >= self.margins[0].z.len() {
+            return Err("HAC lag must be below sample length".into());
+        }
+        let (pb, _) = Problem::new(&self.margins, self.config)?;
+        let k = if self.config.asymmetric { 3 } else { 2 };
+        let p = self.params;
+        let slack = 1. - p.a - p.b - p.g * pb.bound;
+        let mut step = [0.; 3];
+        for (j, &v) in [p.a, p.b, p.g].iter().take(k).enumerate() {
+            let scale = if j == 2 { pb.bound } else { 1. };
+            if scale <= 0. || (v * scale).min(slack) < 1e-5 {
+                return Err("nonregular DCC boundary".into());
+            }
+            step[j] = 1e-5_f64.min(0.1 * (v * scale).min(slack)) / scale;
+        }
+        // Per-date contributions, aggregated across pairs before forming
+        // the meat. Constant copula offsets cancel from every difference.
+        let t = pb.z.nrows();
+        let evaluate = |i: usize, u: f64, j: usize, v: f64| {
+            let mut x = [p.a, p.b, p.g];
+            x[i] += u * step[i];
+            x[j] += v * step[j];
+            let theta = Params {
+                a: x[0],
+                b: x[1],
+                g: x[2],
+            };
+            let mut out = vec![0.; t];
+            if pb.pairs.is_empty() {
+                if !pb.full(theta, Some(&mut out)).is_finite() {
+                    out.fill(f64::NAN)
+                }
+            } else {
+                let density = Density::new(pb.cfg.law, 2);
+                for &(i, j) in &pb.pairs {
+                    pb.pair(i, j, theta, &density, Some(&mut out));
+                }
+                for x in &mut out {
+                    *x /= pb.pairs.len() as f64
+                }
+            }
+            out
+        };
+        let base = evaluate(0, 0., 0, 0.);
+        let mut score = DMatrix::zeros(t, k);
+        let mut h = DMatrix::zeros(k, k);
+        for i in 0..k {
+            let plus = evaluate(i, 1., 0, 0.);
+            let minus = evaluate(i, -1., 0, 0.);
+            for d in 0..t {
+                score[(d, i)] = (plus[d] - minus[d]) / (2. * step[i]);
+                h[(i, i)] += ((plus[d] - base[d]) + (minus[d] - base[d])) / step[i].powi(2);
+            }
+            for j in 0..i {
+                let pp = evaluate(i, 1., j, 1.);
+                let pm = evaluate(i, 1., j, -1.);
+                let mp = evaluate(i, -1., j, 1.);
+                let mm = evaluate(i, -1., j, -1.);
+                h[(i, j)] = (0..t)
+                    .map(|d| (pp[d] - pm[d]) - (mp[d] - mm[d]))
+                    .sum::<f64>()
+                    / (4. * step[i] * step[j]);
+                h[(j, i)] = h[(i, j)];
+            }
+        }
+        if !h.iter().all(|x: &f64| x.is_finite()) {
+            return Err("nonfinite curvature".into());
+        }
+        let eig = h.clone().symmetric_eigen().eigenvalues;
+        if eig.min() <= eig.max() * 1e-10 {
+            return Err("weak or indefinite curvature".into());
+        }
+        let inv = h.cholesky().ok_or("singular Hessian")?.inverse();
+        let cov = &inv * crate::diagnostics::hac(&score, lags)? * inv.transpose();
+        if cov.diagonal().min() < 0. || !cov.iter().all(|v| v.is_finite()) {
+            return Err("invalid score covariance".into());
+        }
+        Ok(cov)
+    }
+
     pub(crate) fn intercept(&self) -> DMatrix<f64> {
         &self.target * (1. - self.params.a - self.params.b) - &self.negative_target * self.params.g
     }

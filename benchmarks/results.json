@@ -1,79 +1,409 @@
 {
-  "kernel": "serial all-pairs Gaussian DCC negative log likelihood, no constants",
-  "source": "https://www.federalreserve.gov/data/yield-curve-tables/feds200628.csv",
-  "sha256": "fecee6c5533e43012275e14eae8434b1a145875f08226b166befefb9ae3c2c73",
-  "inputs": "SVENY01..30 complete dates 2020-2024, first differences z-scored",
-  "observations": 1250,
-  "pairs": 435,
-  "a": 0.025,
-  "b": 0.96,
-  "warmups": 1,
-  "runs": 11,
-  "host": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
-  "measured_at": "2026-12-31T02:07:25+00:00",
-  "cpu": "Apple M5 Max",
-  "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
-  "clang": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+  "measured_at": "2026-12-31T05:13:58+00:00",
+  "host": "macOS-27.3.1-arm64-arm-64bit",
+  "logical_cpus": 10,
+  "cpu": "Apple M4",
+  "ram_bytes": 17179869184,
+  "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+  "rustflags": "-C target-cpu=native",
+  "clang": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
   "clang_flags": [
     "-O3",
+    "-mcpu=native",
     "-std=c11",
     "-ffp-contract=off",
-    "-fno-math-errno"
+    "-fno-math-errno",
+    "-pthread"
   ],
-  "python_version": "3.13.18",
+  "python": "3.12.13",
   "numpy": "2.6.0",
   "scipy": "1.18.1",
-  "rust": {
-    "median_ns": 2189917,
-    "samples_ns": [
-      2178583,
-      2176791,
-      2171834,
-      2186209,
-      2183917,
-      2195542,
-      2189917,
-      2196625,
-      2194167,
-      2194916,
-      2194875
-    ],
-    "checksum": -56830.17839481689
+  "R": "Rscript (R) version 4.6.2 (2026-10-29)",
+  "dataset": "data/ff49.csv.gz",
+  "sha256": "b49ece100f727e68ee07029f38b2f64ea13e00c22c0b0a2ea870cb7afeb3b7ca",
+  "raw_sha256": "b33bf9a4eca813beae2462d85c132370d05588fb1cd495fec8c0e0e8a5021951",
+  "payload_sha256": "48151181c538a02780cac5f1922336e26e14c60b5142c49a705cf963cec6798c",
+  "dates": [
+    20000103,
+    20261030
+  ],
+  "observations": 6748,
+  "assets": 49,
+  "inputs": "SciPy column zscore ddof=0, Pearson target, no margin fitting",
+  "kernel": "Gaussian DCC NLL excluding constants, sum over dates, mean over pairs",
+  "a": 0.025,
+  "b": 0.96,
+  "runs": 9,
+  "warmups": 1,
+  "native_workers": 4,
+  "empirical": {
+    "Adjacent Gaussian": {
+      "args": [
+        "data/ff49.csv.gz",
+        "--dated",
+        "--holdout",
+        "252",
+        "--hac",
+        "5",
+        "--horizon",
+        "5",
+        "--confidence",
+        "0.99"
+      ],
+      "converged": true,
+      "metrics": {
+        "train": 6496.0,
+        "assets": 49.0,
+        "missing_rows": 0.0,
+        "a": 0.029210743442979595,
+        "b": 0.9636767192995578,
+        "g": 0.0,
+        "shrinkage": 0.0010565505262015312,
+        "nll": 16522.13065286113,
+        "se_a": 0.002518373188710981,
+        "se_b": 0.0035053785005978843,
+        "holdout": 252.0,
+        "breaches": 0.0,
+        "kupiec_p": 0.024408504664068437,
+        "independence_p": null,
+        "qlike": -8.685142717988619,
+        "mz_intercept": 3.961994500894413e-05,
+        "mz_slope": 0.29216710953617303,
+        "mz_intercept_se": 1.952948799322279e-05,
+        "mz_slope_se": 0.2686248211206593
+      },
+      "forecasts": [
+        {
+          "horizon": 1.0,
+          "period_volatility": 0.008310111262415982,
+          "period_var": 0.019332209668364266,
+          "period_es": 0.022148226709246904
+        },
+        {
+          "horizon": 2.0,
+          "period_volatility": 0.008342109929543208,
+          "period_var": 0.01940664969960783,
+          "period_es": 0.022233510011906498
+        },
+        {
+          "horizon": 3.0,
+          "period_volatility": 0.008373752177707347,
+          "period_var": 0.01948026057635435,
+          "period_es": 0.022317843381677274
+        },
+        {
+          "horizon": 4.0,
+          "period_volatility": 0.008405045135123034,
+          "period_var": 0.019553058881310783,
+          "period_es": 0.02240124581677824
+        },
+        {
+          "horizon": 5.0,
+          "period_volatility": 0.008435995486613978,
+          "period_var": 0.019625060165702556,
+          "period_es": 0.022483735133696604
+        }
+      ]
+    },
+    "All pairs Gaussian": {
+      "args": [
+        "data/ff49.csv.gz",
+        "--dated",
+        "--holdout",
+        "252",
+        "--hac",
+        "5",
+        "--horizon",
+        "5",
+        "--confidence",
+        "0.99",
+        "--estimator",
+        "all"
+      ],
+      "converged": true,
+      "metrics": {
+        "train": 6496.0,
+        "assets": 49.0,
+        "missing_rows": 0.0,
+        "a": 0.028720346517197154,
+        "b": 0.9638037769901893,
+        "g": 0.0,
+        "shrinkage": 0.0010565505262015312,
+        "nll": 17066.42050114418,
+        "se_a": 0.0019943024544045148,
+        "se_b": 0.002865082186612059,
+        "holdout": 252.0,
+        "breaches": 0.0,
+        "kupiec_p": 0.024408504664068437,
+        "independence_p": null,
+        "qlike": -8.683573031707185,
+        "mz_intercept": 3.970219693303967e-05,
+        "mz_slope": 0.28865754209518907,
+        "mz_intercept_se": 1.974142695611771e-05,
+        "mz_slope_se": 0.26906635792701633
+      },
+      "forecasts": [
+        {
+          "horizon": 1.0,
+          "period_volatility": 0.008342094403289639,
+          "period_var": 0.019406613580140848,
+          "period_es": 0.022233468631114698
+        },
+        {
+          "horizon": 2.0,
+          "period_volatility": 0.008374754130654069,
+          "period_var": 0.019482591467461844,
+          "period_es": 0.022320513800918994
+        },
+        {
+          "horizon": 3.0,
+          "period_volatility": 0.00840704623949487,
+          "period_var": 0.019557714146211935,
+          "period_es": 0.02240657918860645
+        },
+        {
+          "horizon": 4.0,
+          "period_volatility": 0.008438977912255783,
+          "period_var": 0.019631998325253853,
+          "period_es": 0.022491683936928266
+        },
+        {
+          "horizon": 5.0,
+          "period_volatility": 0.00847055589275455,
+          "period_var": 0.019705459693053665,
+          "period_es": 0.02257584601960338
+        }
+      ]
+    },
+    "Adjacent ADCC t(7)": {
+      "args": [
+        "data/ff49.csv.gz",
+        "--dated",
+        "--holdout",
+        "252",
+        "--hac",
+        "5",
+        "--horizon",
+        "5",
+        "--confidence",
+        "0.99",
+        "--adcc",
+        "--law",
+        "student:7"
+      ],
+      "converged": true,
+      "metrics": {
+        "train": 6496.0,
+        "assets": 49.0,
+        "missing_rows": 0.0,
+        "a": 0.025786289559129386,
+        "b": 0.9623894485560133,
+        "g": 0.011326067986366959,
+        "shrinkage": 0.0010565505262015312,
+        "nll": 16093.56884398505,
+        "se_a": 0.0019257783199575647,
+        "se_b": 0.002792975337655744,
+        "se_g": 0.00221668827833273,
+        "holdout": 252.0,
+        "breaches": 0.0,
+        "kupiec_p": 0.024408504664068437,
+        "independence_p": null,
+        "qlike": -8.684888398744357,
+        "mz_intercept": 3.5900703925954824e-05,
+        "mz_slope": 0.33819372545536575,
+        "mz_intercept_se": 2.0111347761261497e-05,
+        "mz_slope_se": 0.2760373973572572
+      },
+      "forecasts": [
+        {
+          "horizon": 1.0,
+          "period_volatility": 0.008347319691402785,
+          "period_var": 0.021149867028062794,
+          "period_es": 0.0265959767710185
+        },
+        {
+          "horizon": 2.0,
+          "period_volatility": 0.008380950844582164,
+          "period_var": 0.021235079341001627,
+          "period_es": 0.026703131331022065
+        },
+        {
+          "horizon": 3.0,
+          "period_volatility": 0.00841422153761882,
+          "period_var": 0.02131937834471434,
+          "period_es": 0.026809137403854037
+        },
+        {
+          "horizon": 4.0,
+          "period_volatility": 0.008447137492646058,
+          "period_var": 0.021402778537550463,
+          "period_es": 0.02691401322120196
+        },
+        {
+          "horizon": 5.0,
+          "period_volatility": 0.008479704073156503,
+          "period_var": 0.021485293509160334,
+          "period_es": 0.027017775872063336
+        }
+      ]
+    }
   },
-  "c": {
-    "median_ns": 2667000,
-    "samples_ns": [
-      2669000,
-      2654000,
-      2671000,
-      2658000,
-      2667000,
-      2680000,
-      2675000,
-      2665000,
-      2665000,
-      2665000,
-      2670000
-    ],
-    "checksum": -56830.17839481689
-  },
-  "python": {
-    "median_ns": 9055625,
-    "samples_ns": [
-      9312250,
-      9560333,
-      8933167,
-      9290583,
-      8950750,
-      8948208,
-      8948500,
-      9067875,
-      9065292,
-      9055625,
-      9001209
-    ],
-    "checksum": -56830.17839481689
-  },
-  "speedup_vs_c": 1.2178543753028084,
-  "speedup_vs_python": 4.135145304593736
+  "workloads": {
+    "adjacent": {
+      "pairs": 48,
+      "pair_dates": 323904,
+      "engines": {
+        "rust": {
+          "median_ms": 0.420416,
+          "samples_ns": [
+            420416,
+            423333,
+            433958,
+            422750,
+            421625,
+            409792,
+            419209,
+            406458,
+            407416
+          ],
+          "checksum": 4865.846969837985,
+          "max_pair_error": 0.0,
+          "checksum_error": 0.0,
+          "time_over_rust": 1.0
+        },
+        "clang": {
+          "median_ms": 0.431,
+          "samples_ns": [
+            439000,
+            441000,
+            481000,
+            466000,
+            431000,
+            419000,
+            422000,
+            421000,
+            422000
+          ],
+          "checksum": 4865.846969837985,
+          "max_pair_error": 0.0,
+          "checksum_error": 0.0,
+          "time_over_rust": 1.025175064697823
+        },
+        "R": {
+          "median_ms": 17.0,
+          "samples_ns": [
+            22000000,
+            18000000,
+            16000000,
+            15000000,
+            17000000,
+            17000000,
+            17000000,
+            18000000,
+            14000000
+          ],
+          "checksum": 4865.846969837983,
+          "max_pair_error": 2.9103830456733704e-11,
+          "checksum_error": 1.8189894035458565e-12,
+          "time_over_rust": 40.43613944283757
+        },
+        "numpy": {
+          "median_ms": 45.241375,
+          "samples_ns": [
+            43733583,
+            44220875,
+            44851000,
+            46007584,
+            45241375,
+            45019292,
+            46219416,
+            45432083,
+            46169583
+          ],
+          "checksum": 4865.846969837984,
+          "max_pair_error": 2.9103830456733704e-11,
+          "checksum_error": 9.094947017729282e-13,
+          "time_over_rust": 107.6109734168062
+        }
+      }
+    },
+    "all": {
+      "pairs": 1176,
+      "pair_dates": 7935648,
+      "engines": {
+        "rust": {
+          "median_ms": 8.108291,
+          "samples_ns": [
+            9037042,
+            9343792,
+            7895375,
+            7827791,
+            8001291,
+            8080334,
+            8392625,
+            8185500,
+            8108291
+          ],
+          "checksum": 5461.231587819216,
+          "max_pair_error": 0.0,
+          "checksum_error": 0.0,
+          "time_over_rust": 1.0
+        },
+        "clang": {
+          "median_ms": 9.432,
+          "samples_ns": [
+            9118000,
+            8967000,
+            9161000,
+            9281000,
+            9837000,
+            9443000,
+            9432000,
+            9662000,
+            9626000
+          ],
+          "checksum": 5461.231587819216,
+          "max_pair_error": 0.0,
+          "checksum_error": 0.0,
+          "time_over_rust": 1.1632537608726674
+        },
+        "R": {
+          "median_ms": 170.0,
+          "samples_ns": [
+            174000000,
+            169000000,
+            178000000,
+            172000000,
+            170000000,
+            169000000,
+            168000000,
+            169000000,
+            178000000
+          ],
+          "checksum": 5461.231587819213,
+          "max_pair_error": 4.3655745685100555e-11,
+          "checksum_error": 2.7284841053187847e-12,
+          "time_over_rust": 20.966193739223225
+        },
+        "numpy": {
+          "median_ms": 115.380125,
+          "samples_ns": [
+            115380125,
+            116496834,
+            116082208,
+            113046041,
+            113451875,
+            113716250,
+            111574000,
+            119859792,
+            123062542
+          ],
+          "checksum": 5461.231587819213,
+          "max_pair_error": 4.3655745685100555e-11,
+          "checksum_error": 2.7284841053187847e-12,
+          "time_over_rust": 14.229894437681136
+        }
+      }
+    }
+  }
 }

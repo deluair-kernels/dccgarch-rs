@@ -1,49 +1,12 @@
 use dccgarch_core::{Config, DMatrix, Estimator, Law, Risk, fit, go};
+use dccgarch_core::{diagnostics::Se, input};
 use std::{
-    env, fs,
+    env,
     io::{self, Write},
     process::ExitCode,
 };
 
-const USAGE: &str = "dccgarch FILE [--estimator adjacent|all|full|fastica|radical] [--law gaussian|student:DF|laplace] [--adcc] [--copula] [--shrinkage VALUE] [--horizon H] [--weights W1,W2,...] [--confidence P] [--paths COUNT] [--seed N] [--differences]\nInput: headerless numeric return CSV, or dated levels with header for --differences. Paths yield cumulative portfolio losses. GO uses Gaussian factor risk.";
-
-fn read(path: &str, diff: bool) -> Result<DMatrix<f64>, String> {
-    let input = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let mut rows = Vec::new();
-    let mut cols = 0;
-    let mut prev = Vec::new();
-    for (i, line) in input.lines().enumerate().skip(diff as usize) {
-        let row: Vec<f64> = line
-            .split(',')
-            .skip(diff as usize)
-            .map(|s| {
-                s.trim()
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|x| x.is_finite())
-                    .ok_or_else(|| format!("invalid number on line {}", i + 1))
-            })
-            .collect::<Result<_, _>>()?;
-        if cols == 0 {
-            cols = row.len()
-        }
-        if cols < 2 || row.len() != cols {
-            return Err(format!("invalid width on line {}", i + 1));
-        }
-        if diff {
-            if !prev.is_empty() {
-                rows.extend(row.iter().zip(&prev).map(|(x, y): (&f64, &f64)| x - y))
-            }
-            prev = row;
-        } else {
-            rows.extend(row)
-        }
-    }
-    if rows.is_empty() {
-        return Err("empty panel".into());
-    }
-    Ok(DMatrix::from_row_slice(rows.len() / cols, cols, &rows))
-}
+const USAGE: &str = "dccgarch FILE [--estimator adjacent|all|full|fastica|radical] [--law gaussian|student:DF|laplace] [--adcc] [--copula] [--shrinkage VALUE] [--horizon H] [--weights W1,W2,...] [--confidence P] [--paths COUNT] [--seed N] [--dated] [--differences] [--drop-missing] [--holdout T] [--hac L]\nInput: headerless CSV or JSON array of numeric rows, optionally gzip. --dated and CSV --differences expect a header and date column. --holdout uses the final T rows for analytic one-step testing. --hac requests conditional DCC standard errors. Paths yield cumulative portfolio losses. GO uses Gaussian factor risk.";
 
 fn run() -> Result<(), String> {
     let mut args = env::args().skip(1);
@@ -56,7 +19,9 @@ fn run() -> Result<(), String> {
     let (mut h, mut confidence, mut seed, mut paths) = (1, 0.99, 42, 0);
     let mut weights = None;
     let mut method = None;
-    let mut diff = false;
+    let mut opts = input::Options::default();
+    let mut holdout = 0usize;
+    let mut hac = None;
     while let Some(key) = args.next() {
         let mut next = || {
             args.next()
@@ -85,7 +50,11 @@ fn run() -> Result<(), String> {
             }
             "--adcc" => cfg.asymmetric = true,
             "--copula" => cfg.copula = true,
-            "--differences" => diff = true,
+            "--differences" => opts.differences = true,
+            "--dated" => opts.dated = true,
+            "--drop-missing" => opts.drop_missing = true,
+            "--holdout" => holdout = next()?.parse().map_err(|_| USAGE)?,
+            "--hac" => hac = Some(next()?.parse().map_err(|_| USAGE)?),
             "--horizon" => h = next()?.parse().map_err(|_| USAGE)?,
             "--confidence" => confidence = next()?.parse().map_err(|_| USAGE)?,
             "--paths" => paths = next()?.parse().map_err(|_| USAGE)?,
@@ -103,7 +72,22 @@ fn run() -> Result<(), String> {
             _ => return Err(USAGE.into()),
         }
     }
-    let data = read(&path, diff)?;
+    let panel = input::load(&path, opts)?;
+    let rows = panel.returns.nrows();
+    if rows < 4
+        || holdout > rows - 4
+        || (holdout != 0 && (holdout < 2 || cfg.copula || method.is_some() || paths > 0))
+        || (hac.is_some() && method.is_some())
+    {
+        return Err("check estimation length and holdout or HAC options".into());
+    }
+    let data = panel.returns.rows(0, rows - holdout).into_owned();
+    eprintln!(
+        "train={} assets={} missing_rows={}",
+        data.nrows(),
+        data.ncols(),
+        panel.missing_rows
+    );
     let n = data.ncols();
     let w = weights.unwrap_or_else(|| vec![1. / n as f64; n]);
     if h == 0
@@ -166,7 +150,8 @@ fn run() -> Result<(), String> {
         };
         let model = go::fit(&data, algo)?;
         eprintln!(
-            "iterations={} converged={}",
+            "factors={} iterations={} converged={}",
+            model.margins.len(),
             model.iterations,
             model.converged && model.margins.iter().all(|m| m.converged)
         );
@@ -182,6 +167,37 @@ fn run() -> Result<(), String> {
             model.nll,
             model.converged
         );
+        if let Some(lags) = hac {
+            let covariance = model.parameter_covariance(lags)?;
+            for (label, se) in ["a", "b", "g"].iter().zip(covariance.diagonal().iter()) {
+                eprintln!("se_{label}={}", se.sqrt())
+            }
+        }
+        if holdout > 0 {
+            let test = panel.returns.rows(rows - holdout, holdout).into_owned();
+            let report = model.backtest(&test, &w, confidence)?;
+            eprintln!(
+                "holdout={holdout} breaches={} kupiec_p={} independence_p={} qlike={}",
+                report.breaches,
+                report.kupiec_p,
+                report
+                    .independence_p
+                    .map_or_else(|| "NA".to_owned(), |p| p.to_string()),
+                report.qlike
+            );
+            match report.calibration(Se::Hac(hac.unwrap_or(0))) {
+                Ok(cal) => {
+                    eprintln!(
+                        "mz_intercept={} mz_slope={} mz_intercept_se={} mz_slope_se={}",
+                        cal.coefficients[0],
+                        cal.coefficients[1],
+                        cal.se()[0],
+                        cal.se()[1]
+                    );
+                }
+                Err(e) => eprintln!("calibration unavailable ({e})"),
+            }
+        }
         if paths > 0 {
             for (step, s) in model
                 .simulate(&w, confidence, h, paths, seed)?

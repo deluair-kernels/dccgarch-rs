@@ -52,10 +52,16 @@ fn evaluate(squares: &[f64], p: Point) -> (f64, Point) {
     let mut h: f64 = 1.;
     let (mut dw, mut da, mut db) = (0., 0., 0.);
     let (mut f, mut gw, mut ga, mut gb) = (0., 0., 0., 0.);
+    // Armijo comparisons near the optimum are sensitive to the last
+    // few bits of the objective on long histories.
+    let mut correction = 0.;
     for &x in squares {
         let inv = h.recip();
         let ratio = x * inv;
-        f += h.ln() + ratio;
+        let term = (h.ln() + ratio) - correction;
+        let new_f = f + term;
+        correction = (new_f - f) - term;
+        f = new_f;
         let d = (1. - ratio) * inv;
         gw += d * dw;
         ga += d * da;

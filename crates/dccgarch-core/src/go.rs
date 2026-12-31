@@ -50,11 +50,11 @@ impl GoGarch {
     }
 }
 
-/// Fit full-rank, time-by-asset observations. Inspect convergence before use.
+/// Whiten the numerical column space using a thin SVD. Inspect convergence before use.
 pub fn fit(returns: &DMatrix<f64>, method: Ica) -> Result<GoGarch, String> {
     let (t, n) = returns.shape();
-    if t < 4 || n < 2 || t <= n || returns.iter().any(|x| !x.is_finite()) {
-        return Err("GO-GARCH requires finite T by N returns, T >= 4 and T > N >= 2".into());
+    if t < 4 || n < 2 || returns.iter().any(|x| !x.is_finite()) {
+        return Err("GO-GARCH requires finite T by N returns, T >= 4 and N >= 2".into());
     }
     let mean = returns.row_mean().transpose();
     let mut centered = returns.clone();
@@ -64,15 +64,24 @@ pub fn fit(returns: &DMatrix<f64>, method: Ica) -> Result<GoGarch, String> {
         }
         col.add_scalar_mut(-mu);
     }
-    let (mut z, r) = centered.qr().unpack();
-    let root = (t as f64).sqrt();
-    if (0..n).any(|i| {
-        let scale = r.column(i).norm();
-        !scale.is_finite() || r[(i, i)].abs() <= scale * t as f64 * f64::EPSILON
-    }) {
-        return Err("rank-deficient or ill-scaled returns".into());
+    if !centered.iter().all(|x| x.is_finite()) {
+        return Err("centering overflow".into());
     }
-    z *= root;
+    let svd = centered
+        .try_svd(true, true, 5. * f64::EPSILON, 100 * t.min(n))
+        .ok_or("whitening SVD failed")?;
+    let root = (t as f64).sqrt();
+    let d = svd.singular_values;
+    let cutoff = d[0] * t.max(n) as f64 * f64::EPSILON;
+    let rank = d.iter().take_while(|&&v| v > cutoff).count();
+    if rank < 2 {
+        return Err("GO-GARCH requires at least two independent factors".into());
+    }
+    let z = svd.u.unwrap().columns(0, rank) * root;
+    let mut r = svd.v_t.unwrap().rows(0, rank).into_owned();
+    for (mut row, &sigma) in r.row_iter_mut().zip(d.iter()) {
+        row.scale_mut(sigma)
+    }
     let (rotation, iterations, converged) = match method {
         Ica::FastIca { max_iter, tol } => fast_ica(&z, max_iter, tol)?,
         Ica::Radical {
@@ -275,6 +284,16 @@ mod tests {
                 assert!(h.clone().cholesky().is_some());
             }
         }
+    }
+
+    #[test]
+    fn duplicate_asset_keeps_every_loading() {
+        let x = DMatrix::from_fn(64, 3, |i, j| if i & (1 << (j % 2)) == 0 { 1. } else { -1. });
+        let m = fit(&x, FAST).unwrap();
+        assert_eq!(m.mixing.shape(), (3, 2));
+        assert!((&m.factors * m.mixing.transpose() - x).amax() < 1e-10);
+        let h = m.forecast(1);
+        assert!((h[0].row(0) - h[0].row(2)).amax() < 1e-10);
     }
 
     #[test]

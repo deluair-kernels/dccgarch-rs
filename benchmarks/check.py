@@ -1,8 +1,11 @@
-"""Benchmark the serial Gaussian DCC pair objective, excluding data preparation."""
+"""In-process comparisons. Use --record to replace the published snapshot."""
 
+import gzip
 import hashlib
 import json
+import os
 import platform
+import shutil
 import statistics
 import subprocess
 import sys
@@ -12,18 +15,20 @@ from time import perf_counter_ns
 
 import numpy as np
 import scipy
+from report import empirical, publish
 from scipy.stats import zscore
 
 HERE = Path(__file__).resolve().parent
-FIXTURE = HERE / "sveny.csv"
-# Date,SVENY01..30 from 2020 through 2024, omitting rows where all yields are NA.
-SOURCE = "https://www.federalreserve.gov/data/yield-curve-tables/feds200628.csv"
-SHA256 = "fecee6c5533e43012275e14eae8434b1a145875f08226b166befefb9ae3c2c73"
-RUNS = 11
+ROOT = HERE.parent
+FIXTURE = ROOT / "data/ff49.csv.gz"
+SHA = "b49ece100f727e68ee07029f38b2f64ea13e00c22c0b0a2ea870cb7afeb3b7ca"
+RAW = "b33bf9a4eca813beae2462d85c132370d05588fb1cd495fec8c0e0e8a5021951"
+RUNS, WORKERS = 9, 4
+RELEASE = ROOT / "target/release"
+PAYLOAD = RELEASE / "ff49.bin"
 
 
 def kernel(x, y, target):
-    """Advance all pairs together, keeping a separate running score per pair."""
     a, b = 0.025, 0.96
     c = 1.0 - a - b
     intercept = c * target
@@ -38,99 +43,152 @@ def kernel(x, y, target):
         xx = c + a * uu + b * xx
         yy = c + a * vv + b * yy
         xy = intercept + a * (u * v) + b * xy
-    return float(np.add.accumulate(0.5 * score)[-1])
+    score *= 0.5
+    return float(score.mean()), score
 
 
-def summarize(samples):
-    ns, scores = zip(*samples, strict=True)
-    if len(ns) != RUNS or min(ns) <= 0 or len(set(scores)) != 1:
-        raise ValueError("invalid timings or unstable checksum")
-    return {"median_ns": statistics.median(ns), "samples_ns": ns, "checksum": scores[0]}
+def summarize(samples, scores):
+    ns, checks = zip(*samples, strict=True)
+    if len(ns) != RUNS or min(ns) <= 0 or len(set(checks)) != 1:
+        raise ValueError("invalid timing or unstable checksum")
+    if not np.isfinite(scores).all() or abs(scores.mean() - checks[0]) > 1e-10:
+        raise ValueError("invalid pair output")
+    return {
+        "median_ms": statistics.median(ns) / 1e6,
+        "samples_ns": ns,
+        "checksum": checks[0],
+    }, scores
 
 
-def native(executable, payload):
-    output = subprocess.check_output([executable], input=payload)
-    return summarize(
-        (int(ns), float(score)) for ns, score in map(bytes.split, output.splitlines())
-    )
+def external(command, payload=None):
+    lines = subprocess.check_output(command, input=payload).splitlines()
+    samples = [(int(ns), float(value)) for ns, value in map(bytes.split, lines[:RUNS])]
+    return summarize(samples, np.array(lines[RUNS:], dtype=float))
 
 
-def version(executable):
-    return subprocess.check_output([executable, "--version"], text=True).splitlines()[0]
+def line(*cmd):
+    return subprocess.check_output(cmd, text=True).splitlines()[0]
 
 
-def main():
-    if hashlib.sha256(FIXTURE.read_bytes()).hexdigest() != SHA256:
-        raise ValueError("unexpected Federal Reserve data snapshot")
-    yields = np.loadtxt(FIXTURE, delimiter=",", skiprows=1, usecols=range(1, 31))
-    z = zscore(np.diff(yields, axis=0), axis=0)
-    if z.shape != (1250, 30) or not np.isfinite(z).all():
-        raise ValueError("bad panel")
-    corr = np.corrcoef(z.T)
-    i, j = np.triu_indices(z.shape[1], 1)
+def measure(z, corr, payload, width, rscript):
+    t, n = z.shape
+    args = list(map(str, (t, n, WORKERS, RUNS, width)))
+    results = {
+        "rust": external([RELEASE / "bench", *args], payload),
+        "clang": external([RELEASE / "dcc-reference", *args], payload),
+    }
+    if rscript:
+        results["R"] = external(
+            [rscript, "--vanilla", HERE / "reference.R", PAYLOAD, *args]
+        )
+    i, j = np.triu_indices(n, 1)
+    keep = j - i <= width
+    i, j = i[keep], j[keep]
     x, y = np.ascontiguousarray(z[:, i]), np.ascontiguousarray(z[:, j])
     target = corr[i, j]
-    payload = z.T.tobytes() + corr.tobytes()
-    release = HERE.parent / "target/release"
-    reference = release / "dcc-reference"
-    flags = ["-O3", "-std=c11", "-ffp-contract=off", "-fno-math-errno"]
-    subprocess.run(
-        ["clang", *flags, HERE / "reference.c", "-lm", "-o", reference], check=True
-    )
-    rust = native(release / "bench", payload)
-    c = native(reference, payload)
     kernel(x, y, target)
     samples = []
     for _ in range(RUNS):
         start = perf_counter_ns()
-        score = kernel(x, y, target)
-        samples.append((perf_counter_ns() - start, score))
-    python = summarize(samples)
-    for result in (c, python):
-        if (
-            not np.isfinite(result["checksum"])
-            or result["checksum"] != rust["checksum"]
-        ):
-            raise ValueError(
-                f"checksum mismatch: {result['checksum']} != {rust['checksum']}"
-            )
-    results = {
-        "kernel": "serial all-pairs Gaussian DCC negative log likelihood, no constants",
-        "source": SOURCE,
-        "sha256": SHA256,
-        "inputs": "SVENY01..30 complete dates 2020-2024, first differences z-scored",
-        "observations": len(z),
-        "pairs": len(target),
-        "a": 0.025,
-        "b": 0.96,
-        "warmups": 1,
-        "runs": RUNS,
-        "host": platform.platform(),
+        value, scores = kernel(x, y, target)
+        samples.append((perf_counter_ns() - start, value))
+    results["numpy"] = summarize(samples, scores)
+    rust, reference = results["rust"]
+    for name, (data, pair) in results.items():
+        if pair.shape != target.shape or not np.isfinite(data["checksum"]):
+            raise ValueError(name)
+        data["max_pair_error"] = float(np.abs(pair - reference).max())
+        data["checksum_error"] = abs(data["checksum"] - rust["checksum"])
+        data["time_over_rust"] = data["median_ms"] / rust["median_ms"]
+        print(width, name, data, flush=True)
+        if max(data["checksum_error"], data["max_pair_error"]) > 1e-10:
+            raise ValueError("parity failed")
+    return {
+        "pairs": len(i),
+        "pair_dates": t * len(i),
+        "engines": {k: v[0] for k, v in results.items()},
+    }
+
+
+def main():
+    packed = FIXTURE.read_bytes()
+    if (
+        hashlib.sha256(packed).hexdigest() != SHA
+        or hashlib.sha256(gzip.decompress(packed)).hexdigest() != RAW
+    ):
+        raise ValueError("unexpected FF49 vintage")
+    panel = np.loadtxt(FIXTURE, delimiter=",", skiprows=1)
+    if (
+        panel.shape != (6748, 50)
+        or not np.isfinite(panel).all()
+        or not (np.diff(panel[:, 0]) > 0).all()
+    ):
+        raise ValueError("bad panel")
+    z = zscore(panel[:, 1:], axis=0)
+    corr = np.corrcoef(z.T)
+    payload = z.T.tobytes() + corr.tobytes()
+    PAYLOAD.write_bytes(payload)
+    native = (
+        "-mcpu=native"
+        if platform.machine() in ("arm64", "aarch64")
+        else "-march=native"
+    )
+    flags = [
+        "-O3",
+        native,
+        "-std=c11",
+        "-ffp-contract=off",
+        "-fno-math-errno",
+        "-pthread",
+    ]
+    subprocess.run(
+        ["clang", *flags, HERE / "reference.c", "-lm", "-o", RELEASE / "dcc-reference"],
+        check=True,
+    )
+    rscript = shutil.which("Rscript")
+    mac = sys.platform == "darwin"
+    report = {
         "measured_at": datetime.now(UTC).isoformat(timespec="seconds"),
-        "cpu": (
-            subprocess.check_output(
-                ["sysctl", "-n", "machdep.cpu.brand_string"], text=True
-            ).strip()
-            if sys.platform == "darwin"
-            else platform.processor() or platform.machine()
-        ),
-        "rustc": version("rustc"),
-        "clang": version("clang"),
+        "host": platform.platform(),
+        "logical_cpus": os.cpu_count(),
+        "cpu": line("sysctl", "-n", "machdep.cpu.brand_string")
+        if mac
+        else platform.processor(),
+        "ram_bytes": int(line("sysctl", "-n", "hw.memsize")) if mac else None,
+        "rustc": line("rustc", "--version"),
+        "rustflags": os.getenv("RUSTFLAGS", ""),
+        "clang": line("clang", "--version"),
         "clang_flags": flags,
-        "python_version": sys.version.split()[0],
+        "python": platform.python_version(),
         "numpy": np.__version__,
         "scipy": scipy.__version__,
-        "rust": rust,
-        "c": c,
-        "python": python,
-        "speedup_vs_c": c["median_ns"] / rust["median_ns"],
-        "speedup_vs_python": python["median_ns"] / rust["median_ns"],
+        "R": line(rscript, "--version") if rscript else None,
+        "dataset": "data/ff49.csv.gz",
+        "sha256": SHA,
+        "raw_sha256": RAW,
+        "payload_sha256": hashlib.sha256(payload).hexdigest(),
+        "dates": [int(panel[0, 0]), int(panel[-1, 0])],
+        "observations": len(z),
+        "assets": z.shape[1],
+        "inputs": "SciPy column zscore ddof=0, Pearson target, no margin fitting",
+        "kernel": "Gaussian DCC NLL excluding constants, sum over dates, mean over pairs",
+        "a": 0.025,
+        "b": 0.96,
+        "runs": RUNS,
+        "warmups": 1,
+        "native_workers": WORKERS,
+        "empirical": empirical(),
+        "workloads": {
+            k: measure(z, corr, payload, w, rscript)
+            for k, w in (("adjacent", 1), ("all", 49))
+        },
     }
-    (HERE / "results.json").write_text(json.dumps(results, indent=2) + "\n")
-    print(
-        f"checksum {score}, median ns: Rust {rust['median_ns']}, "
-        f"C {c['median_ns']}, Python {python['median_ns']}"
+    record = "--record" in sys.argv
+    output = HERE if record else RELEASE
+    (output / "results.json").write_text(
+        json.dumps(report, indent=2, allow_nan=False) + "\n"
     )
+    publish(HERE / "results.json", record)
 
 
 if __name__ == "__main__":

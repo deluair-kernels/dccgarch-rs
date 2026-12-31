@@ -62,6 +62,8 @@ impl Fit {
         let c = self.intercept();
         let p = self.params;
         let mut q = self.next_q.clone();
+        // All paths start from the same conditional covariance.
+        let initial = q.clone().cholesky().ok_or("singular forecast state")?.l();
         let mut l = q.clone();
         let mut var = vec![0.; n];
         let mut normals = vec![0.; n];
@@ -86,6 +88,10 @@ impl Fit {
                     normals[i] = StandardNormal.sample(&mut rng);
                     let mut draw = 0.;
                     for j in 0..=i {
+                        if step == 0 {
+                            draw += initial[(i, j)] * normals[j];
+                            continue;
+                        }
                         let mut v = q[(i, j)];
                         for k in 0..j {
                             v -= l[(i, k)] * l[(j, k)]
@@ -116,6 +122,9 @@ impl Fit {
                     mean[step][i] += r;
                     for j in 0..=i {
                         cov[step][(i, j)] += r * returns[j];
+                        if step + 1 == h {
+                            continue;
+                        }
                         q[(i, j)] = c[(i, j)]
                             + p.a * z[i] * z[j]
                             + p.b * q[(i, j)]

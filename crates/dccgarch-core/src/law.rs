@@ -40,8 +40,11 @@ impl Law {
         {
             return Err("check covariance dimensions and confidence in [0.5,1)".into());
         }
-        let v = nalgebra::DVector::from_column_slice(weights);
-        let variance = v.dot(&(cov * &v));
+        let variance = cov
+            .column_iter()
+            .zip(weights)
+            .map(|(col, w)| w * col.iter().zip(weights).map(|(h, v)| h * v).sum::<f64>())
+            .sum::<f64>();
         if !variance.is_finite() || variance < 0. {
             return Err("invalid portfolio variance".into());
         }
