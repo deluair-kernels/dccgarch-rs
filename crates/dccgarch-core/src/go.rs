@@ -1,8 +1,10 @@
 //! Generalized orthogonal GARCH with constant asset loadings.
 use crate::margin::{self, Margin};
 use nalgebra::{DMatrix, DVector};
+use rand::{SeedableRng, rngs::SmallRng};
+use rand_distr::{Distribution, StandardNormal};
 use rayon::prelude::*;
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::FRAC_PI_2;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Ica {
@@ -98,16 +100,9 @@ pub fn fit(returns: &DMatrix<f64>, method: Ica) -> Result<GoGarch, String> {
     })
 }
 
-// SplitMix64 with open-interval uniforms for Box-Muller jitter and ICA initialization.
-fn normal_stream(mut seed: u64) -> impl FnMut() -> f64 {
-    let mut uniform = move || {
-        seed = seed.wrapping_add(0x9e3779b97f4a7c15);
-        let mut x = seed;
-        x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-        x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
-        (((x ^ (x >> 31)) >> 12) as f64 + 0.5) / (1u64 << 52) as f64
-    };
-    move || (-2. * uniform().ln()).sqrt() * (TAU * uniform()).cos()
+fn normal_stream(seed: u64) -> impl FnMut() -> f64 {
+    let mut rng = SmallRng::seed_from_u64(seed);
+    move || StandardNormal.sample(&mut rng)
 }
 
 fn fast_ica(
