@@ -1,0 +1,79 @@
+{
+  "kernel": "serial all-pairs Gaussian DCC negative log likelihood, no constants",
+  "source": "https://www.federalreserve.gov/data/yield-curve-tables/feds200628.csv",
+  "sha256": "fecee6c5533e43012275e14eae8434b1a145875f08226b166befefb9ae3c2c73",
+  "inputs": "SVENY01..30 complete dates 2020-2024, first differences z-scored",
+  "observations": 1250,
+  "pairs": 435,
+  "a": 0.025,
+  "b": 0.96,
+  "warmups": 1,
+  "runs": 11,
+  "host": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+  "measured_at": "2026-12-31T02:04:19+00:00",
+  "cpu": "Apple M5 Max",
+  "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "clang": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+  "clang_flags": [
+    "-O3",
+    "-std=c11",
+    "-ffp-contract=off",
+    "-fno-math-errno"
+  ],
+  "python_version": "3.13.18",
+  "numpy": "2.6.0",
+  "scipy": "1.18.1",
+  "rust": {
+    "median_ns": 1984167,
+    "samples_ns": [
+      2098041,
+      2104875,
+      2090250,
+      2086875,
+      1986500,
+      1984167,
+      1859791,
+      1869417,
+      1856750,
+      1853000,
+      1820333
+    ],
+    "checksum": -56830.17839481689
+  },
+  "c": {
+    "median_ns": 2530000,
+    "samples_ns": [
+      2910000,
+      2710000,
+      2650000,
+      2531000,
+      2542000,
+      2530000,
+      2443000,
+      2410000,
+      2251000,
+      2250000,
+      2256000
+    ],
+    "checksum": -56830.17839481689
+  },
+  "python": {
+    "median_ns": 8435375,
+    "samples_ns": [
+      8506208,
+      8507375,
+      8343459,
+      8295084,
+      8705500,
+      8150083,
+      8435375,
+      8481792,
+      8358625,
+      8262416,
+      8509584
+    ],
+    "checksum": -56830.17839481689
+  },
+  "speedup_vs_c": 1.2750942838984822,
+  "speedup_vs_python": 4.251343258909154
+}
